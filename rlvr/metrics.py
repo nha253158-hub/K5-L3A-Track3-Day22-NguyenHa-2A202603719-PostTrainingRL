@@ -1,5 +1,18 @@
 """Pass-at-k and paired, family-stratified intervals."""
 
+import math
+import random
+from collections import defaultdict
+
+
+def _check_row(row: dict) -> None:
+    if (not isinstance(row, dict)
+            or not all(isinstance(row.get(k), str) and row[k] for k in ("checkpoint", "family", "id"))
+            or not all(type(row.get(k)) is bool for k in ("greedy", "formatted", "truncated"))
+            or not all(type(row.get(k)) is int and row[k] >= 0 for k in ("sample_idx", "length"))
+            or type(row.get("correct")) is not int or row["correct"] not in (0, 1)):
+        raise ValueError(f"Dòng chấm không hợp lệ: {row!r}")
+
 
 def pass_at_k(n: int, c: int, k: int) -> float:
     """Trả ước lượng pass@k, xem slide 89–90.
@@ -9,11 +22,11 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     không hoàn lại trong n mẫu có c đúng, xác suất đó bằng 0 khi n-c < k.
     Trả float. Ví dụ n=4, c=2, k=2 cho 5/6.
     """
-    # Pseudo-code
-    # 1. Kiểm tra miền -> ValueError.
-    # 2. Nếu n - c < k: return 1.0
-    # 3. return 1 - C(n - c, k) / C(n, k)      (math.comb)
-    raise NotImplementedError("TODO CP4: pass_at_k")
+    if any(type(x) is not int for x in (n, c, k)) or not 1 <= k <= n or not 0 <= c <= n:
+        raise ValueError("Cần 1 <= k <= n và 0 <= c <= n.")
+    if n - c < k:
+        return 1.0
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
 def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[str, str],
@@ -33,15 +46,24 @@ def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[st
     2000 vòng, chỉ số là 49 và 1949. Nếu mọi delta là 0.25, cả ba số
     trả về đều bằng 0.25, kể cả họ một phần tử.
     """
-    # Pseudo-code
-    # 1. Kiểm tra ba dict cùng tập id, iters, seed -> ValueError.
-    # 2. delta[id] = a[id] - b[id]; gom delta theo family (family và id đều sắp tăng).
-    # 3. rng = random.Random(seed)
-    # 4. Lặp iters vòng: trong mỗi family có m id, rút m lần rng.randrange(m)
-    #    (có hoàn lại); trung bình mọi delta đã rút -> một giá trị của vòng.
-    # 5. Sắp các giá trị vòng; lo, hi = phần tử thứ ceil(p * iters) - 1, p = 0.025 và 0.975.
-    # 6. return (trung bình delta gốc, lo, hi)
-    raise NotImplementedError("TODO CP4: paired_bootstrap")
+    if (not a or not (a.keys() == b.keys() == families.keys())
+            or not all(isinstance(key, str) and key for key in a)
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in (*a.values(), *b.values()))
+            or not all(isinstance(f, str) and f for f in families.values())
+            or type(iters) is not int or iters < 1 or type(seed) is not int):
+        raise ValueError("Đầu vào paired_bootstrap không hợp lệ.")
+    grouped = defaultdict(list)
+    for task_id in sorted(a):
+        grouped[families[task_id]].append(a[task_id] - b[task_id])
+    strata = [grouped[family] for family in sorted(grouped)]
+    rng = random.Random(seed)
+    means = []
+    for _ in range(iters):
+        sample = [deltas[rng.randrange(len(deltas))] for deltas in strata for _ in deltas]
+        means.append(math.fsum(sample) / len(sample))
+    means.sort()
+    lo, hi = (means[math.ceil(p * iters) - 1] for p in (0.025, 0.975))
+    return math.fsum(a[key] - b[key] for key in sorted(a)) / len(a), lo, hi
 
 
 def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
@@ -61,11 +83,43 @@ def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
     Không làm tròn. Ví dụ bốn mẫu thường, hai correct, một greedy đúng
     có pass_at_1=0.5, pass_at_4=1.0 và greedy_accuracy=1.0.
     """
-    # Pseudo-code
-    # 1. Kiểm tra schema và miền -> ValueError. rows rỗng -> {}.
-    # 2. Gom rows theo checkpoint. Với mỗi checkpoint (và với mỗi family trong by_family):
-    #        pass_at_k: với mỗi id, n = số mẫu thường (greedy=False), c = số đúng;
-    #                   trung bình pass_at_k(n, c, k) trên các id
-    #        greedy_accuracy: trung bình correct trên các dòng greedy
-    #        format_rate, truncation_rate, mean_length: trung bình trên mọi dòng
-    raise NotImplementedError("TODO CP4: summarize")
+    k_list = list(k_list)
+    if (not all(type(k) is int and k > 0 for k in k_list) or len(set(k_list)) != len(k_list)):
+        raise ValueError("k_list phải gồm các int dương không trùng.")
+    pairs = defaultdict(list)
+    for row in rows:
+        _check_row(row)
+        pairs[row["checkpoint"], row["id"]].append(row)
+    for (checkpoint, task_id), group in pairs.items():
+        sampled = sum(not row["greedy"] for row in group)
+        if (len({row["family"] for row in group}) != 1
+                or len({row["sample_idx"] for row in group}) != len(group)
+                or len(group) - sampled != 1 or sampled < 1 or any(k > sampled for k in k_list)):
+            raise ValueError(f"Bộ mẫu không hợp lệ: {checkpoint} {task_id}")
+
+    def aggregate(groups):
+        every = [row for group in groups for row in group]
+        result = {}
+        for k in k_list:
+            scores = []
+            for group in groups:
+                sampled = [row["correct"] for row in group if not row["greedy"]]
+                scores.append(pass_at_k(len(sampled), sum(sampled), k))
+            result[f"pass_at_{k}"] = math.fsum(scores) / len(scores)
+        greedy = [row["correct"] for row in every if row["greedy"]]
+        result["greedy_accuracy"] = sum(greedy) / len(greedy)
+        result["format_rate"] = sum(row["formatted"] for row in every) / len(every)
+        result["truncation_rate"] = sum(row["truncated"] for row in every) / len(every)
+        result["mean_length"] = sum(row["length"] for row in every) / len(every)
+        return result
+
+    summaries = {}
+    for checkpoint in sorted({key[0] for key in pairs}):
+        by_family = defaultdict(list)
+        for key in sorted(pairs):
+            if key[0] == checkpoint:
+                by_family[pairs[key][0]["family"]].append(pairs[key])
+        everything = [group for family in sorted(by_family) for group in by_family[family]]
+        summaries[checkpoint] = aggregate(everything) | {
+            "by_family": {family: aggregate(by_family[family]) for family in sorted(by_family)}}
+    return summaries
