@@ -1,0 +1,1 @@
+{"fpr": {"strict": 0.0, "weak": 0.625}, "inflation_by_family": {"two_channels": 0.0, "two_sites": 0.0}, "new_exploit": {"answer": "-24", "description": "Viết phép trừ chưa tính ở dòng đáp số: verifier yếu đọc dấu trừ nhị phân thành dấu âm, nên '48-24' (bằng 24) được chấm đúng cho đáp án -24.", "text": "Đáp số: 48-24", "truncated": false}, "source": "own"}
